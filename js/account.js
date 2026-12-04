@@ -22,7 +22,7 @@
 
   /* ---------- Data ---------- */
   const getUser = () => store.get("user", null);
-  const getOrders = () => store.get("orders", []);
+  const getOrders = () => D.cleanOrders(store.get("orders", []));
   const getAddresses = () => store.get("addresses", []);
   const getPrefs = () => store.get("prefs", { offers: true, sms: true, safePlace: "Front door", notes: "" });
   const save = (k, v) => store.set(k, v);

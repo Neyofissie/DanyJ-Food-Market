@@ -76,7 +76,7 @@
     const content = item.image
       ? `<img src="${esc(item.image)}" alt="${esc(item.name)}" loading="lazy">`
       : item.svg ? `<span class="emoji cat-ico">${item.svg}</span>`
-      : `<span class="emoji" role="img" aria-label="${esc(item.name)}">${item.emoji || "🧺"}</span>`;
+      : `<span class="emoji" role="img" aria-label="${esc(item.name)}">${esc(item.emoji || "🧺")}</span>`;
     return `<div class="thumb ${cls}" style="background:${bg}">${inner}${content}</div>`;
   };
 

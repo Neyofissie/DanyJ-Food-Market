@@ -296,21 +296,46 @@
   const LS = (k, fb) => { try { const v = localStorage.getItem("danyj:" + k); return v ? JSON.parse(v) : fb; } catch (e) { return fb; } };
   const SET = (k, v) => { try { localStorage.setItem("danyj:" + k, JSON.stringify(v)); } catch (e) { /* storage full or blocked */ } };
   const defaults = products.map((p) => ({ ...p }));
+  // Data saved in the browser (or restored from a backup file) is untrusted: reduce every field
+  // to the shape the shop expects, so nothing in it can inject HTML into the pages.
+  const safeId = (v) => String(v == null ? "" : v).toLowerCase().replace(/[^a-z0-9-]/g, "-").slice(0, 120);
+  const safeImage = (v) => (typeof v === "string" && (/^assets\/img\/[\w./-]+$/.test(v) || /^data:image\/(webp|jpeg|png);base64,[A-Za-z0-9+/=]+$/.test(v)) ? v : null);
   const normalize = (p) => {
     const cat = categories.find((c) => c.id === p.category) || categories[0];
     const was = Number(p.wasPrice) > Number(p.price) ? Number(p.wasPrice) : undefined;
-    return { ...p, price: Number(p.price), wasPrice: was, category: cat.id, tint: cat.tint, emoji: p.emoji || cat.e,
+    return { ...p, id: safeId(p.id), name: String(p.name == null ? "" : p.name).slice(0, 200), price: Number(p.price) || 0, wasPrice: was, category: cat.id, tint: cat.tint,
+      emoji: String(p.emoji || cat.e).slice(0, 8), image: safeImage(p.image), tag: ["New", "Favourite"].includes(p.tag) ? p.tag : "",
+      allergens: p.allergens ? String(p.allergens).slice(0, 300) : undefined, from: !!p.from, hidden: !!p.hidden,
       stock: p.stock === "" || p.stock == null ? null : Math.max(0, parseInt(p.stock, 10) || 0),
-      badge: was ? "Sale" : p.tag || undefined };
+      badge: was ? "Sale" : (["New", "Favourite"].includes(p.tag) ? p.tag : undefined) };
   };
   const all = (LS("catalog", null) || defaults).map(normalize);
-  Object.assign(store, LS("storeSettings", {}));
+  // Only known settings, with the right types, are taken from browser storage.
+  const cleanSettings = (s) => {
+    const out = {}, src = s && typeof s === "object" ? s : {};
+    ["freeDeliveryOver", "deliveryFee", "saverFee", "lowStockAt"].forEach((k) => { if (src[k] != null && isFinite(Number(src[k]))) out[k] = Math.max(0, Number(src[k])); });
+    ["dispatchCutoff", "email", "phone"].forEach((k) => { if (typeof src[k] === "string") out[k] = src[k].slice(0, 120); });
+    return out;
+  };
+  // Orders: ids and item keys end up in HTML attributes, so keep them to safe characters.
+  const cleanOrders = (list) => (Array.isArray(list) ? list : []).filter((o) => o && typeof o === "object" && o.items && typeof o.items === "object").map((o) => ({
+    ...o, id: String(o.id == null ? "" : o.id).replace(/[^A-Za-z0-9]/g, "").slice(0, 20) || "0",
+    items: Object.fromEntries(Object.entries(o.items).map(([id, q]) => [safeId(id), Math.max(0, parseInt(q, 10) || 0)]).filter(([id, q]) => id && q)),
+    noSwap: Array.isArray(o.noSwap) ? o.noSwap.map(safeId) : [],
+    subtotal: Number(o.subtotal) || 0, discount: Number(o.discount) || 0, fee: Number(o.fee) || 0, tip: Number(o.tip) || 0, total: Number(o.total) || 0,
+    placed: Number(o.placed) || 0, slotDate: Number(o.slotDate) || o.slotDate, status: Number.isInteger(parseInt(o.status, 10)) ? parseInt(o.status, 10) : undefined, subs: ["similar", "refund", "call"].includes(o.subs) ? o.subs : undefined,
+  }));
+  const cleanDiscounts = (list) => (Array.isArray(list) ? list : []).filter((d) => d && typeof d === "object").map((d) => ({
+    code: String(d.code || "").toUpperCase().replace(/[^A-Z0-9_-]/g, "").slice(0, 30), type: ["percent", "fixed", "freeship"].includes(d.type) ? d.type : "percent",
+    value: Number(d.value) || 0, minSpend: Number(d.minSpend) || "", expires: /^\d{4}-\d{2}-\d{2}$/.test(d.expires || "") ? d.expires : "", active: !!d.active, uses: Number(d.uses) || 0,
+  })).filter((d) => d.code);
+  Object.assign(store, cleanSettings(LS("storeSettings", {})));
 
   window.DANYJ = {
-    store, categories, recipes, slug, defaults, normalize,
+    store, categories, recipes, slug, defaults, normalize, safeId, cleanSettings, cleanOrders, cleanDiscounts,
     products: all.filter((p) => !p.hidden),
     allProducts: all,
-    discounts: LS("discounts", []),
+    discounts: cleanDiscounts(LS("discounts", [])),
     saveCatalog(list) { SET("catalog", list.map(({ tint, badge, ...rest }) => rest)); },
     saveDiscounts(list) { SET("discounts", list); },
     saveStore(patch) { SET("storeSettings", { ...LS("storeSettings", {}), ...patch }); },

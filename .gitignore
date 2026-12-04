@@ -1,1 +1,8 @@
 marketing/ads/src/screens/
+
+# Secrets and local tooling: never commit these
+.env
+.env.*
+!.env.example
+node_modules/
+*.log

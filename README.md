@@ -93,6 +93,33 @@ Higher-resolution originals exported from Shopify (Products → Export, or each 
 
 The four recipes (Jollof Rice, Egusi Soup, Ewa Agoyin, Peppered Goat Meat) each list their ingredients in `js/data.js`. "Shop the ingredients" opens the shop filtered to just those products.
 
+## Security
+
+A security pass was done on 4 December 2026. This is a static site with no server yet: accounts, orders and the admin dashboard only save to the visitor's own browser. So its main risks were in the browser itself, and the real risks arrive with the backend.
+
+**In place now**
+- **Content-Security-Policy** in every page, so only this site's own scripts can run, and a strict referrer policy. `_headers` adds HSTS, `nosniff`, clickjacking protection and the rest on Netlify or Cloudflare Pages. On another host, copy those headers into its config.
+- **Data from browser storage or a restored backup is cleaned before use.** Product ids, emoji, images, discount codes, settings and orders are reduced to the shapes the shop expects. A doctored backup file can no longer inject script.
+- **Admin passcode:**
+  - stored as a salted PBKDF2-SHA256 hash, not as text;
+  - new passcodes need at least 8 characters;
+  - after 5 wrong tries there's a 30-second wait, which doubles each time.
+- **CSV export** prefixes cells that start with `=`, `+`, `-` or `@` so spreadsheets don't run them as formulas.
+- **Admin photo uploads** are redrawn through a canvas and saved as WebP/JPEG, so only real images are kept.
+
+**Before going live (needs a server)**
+- Real accounts and admin login on a server, e.g. Supabase Auth or Shopify:
+  - password hashing, session cookies and admin roles checked server-side;
+  - today's account "sign in" does not check the password, and the admin lock is a preview lock that anyone with the browser's developer tools can get past.
+- Store orders, addresses and the catalogue in a database with row-level security, so each customer can only read their own orders.
+- Take payments with Stripe Checkout or Payment Element (card details never touch this site), and verify Stripe webhook signatures.
+- Rate-limit sign-in, sign-up, password reset, the newsletter form and checkout on the server.
+- Keep API keys in the host's environment settings, never in `js/`. Anything in `js/` is public.
+
+**Deploy only the site files:** `index.html`, `shop.html`, `account.html`, `admin.html`, `css/`, `js/`, `assets/` and `_headers`. Leave out:
+- `.git/`, `screenshots/` (source photos from other shops);
+- `docs/`, `marketing/` and `README.md`.
+
 ## Still to connect before going live
 
 - **Checkout / payments**: the Checkout button is a placeholder. Hook it up to Stripe, Shopify Buy Button, Square, etc.
@@ -109,6 +136,7 @@ index.html        Home page
 shop.html         Shop / catalogue page
 account.html      Customer account and checkout
 admin.html        Admin dashboard (css/admin.css)
+_headers          Security headers for Netlify / Cloudflare Pages
 css/styles.css    All styling (design tokens at the top)
 js/data.js        Catalogue, recipes + store details  ← edit this
 js/app.js         Shared header, footer, basket, product cards

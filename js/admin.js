@@ -45,12 +45,12 @@
     let t = $(".toast"); if (!t) { t = document.createElement("div"); t.className = "toast"; t.setAttribute("role", "status"); document.body.appendChild(t); }
     t.innerHTML = icon("check", 17) + `<span>${esc(m)}</span>`; t.classList.add("show"); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove("show"), 2400);
   };
-  const thumb = (p, cls = "") => `<span class="a-thumb ${cls}" style="background:${p.tint}">${p.image ? `<img src="${esc(p.image)}" alt="" loading="lazy">` : `<span>${p.emoji || "🧺"}</span>`}</span>`;
+  const thumb = (p, cls = "") => `<span class="a-thumb ${cls}" style="background:${p.tint}">${p.image ? `<img src="${esc(p.image)}" alt="" loading="lazy">` : `<span>${esc(p.emoji || "🧺")}</span>`}</span>`;
 
   /* ---------- State ---------- */
   let products = D.allProducts.map((p) => ({ ...p }));
   let discounts = (D.discounts || []).map((d) => ({ ...d }));
-  const orders = () => LS("orders", []);
+  const orders = () => D.cleanOrders(LS("orders", []));
   const saveProducts = () => { products = products.map(D.normalize); D.saveCatalog(products); };
   const saveOrders = (list) => SET("orders", list);
   const low = () => Number(S.lowStockAt) || 5;
@@ -60,6 +60,29 @@
 
   /* ---------- Sign in (preview passcode) ---------- */
   const signedIn = () => { try { return sessionStorage.getItem("danyj:admin") === "1"; } catch (e) { return false; } };
+  // The passcode is stored as a salted PBKDF2-SHA256 hash, never as text. Older previews saved it as
+  // plain text: that still unlocks once and is then replaced by a hash.
+  const PBKDF2_ROUNDS = 310000;
+  const hex = (buf) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
+  const hashPass = async (pass, saltHex, rounds = PBKDF2_ROUNDS) => {
+    const salt = Uint8Array.from(saltHex.match(/../g).map((h) => parseInt(h, 16)));
+    const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(pass), "PBKDF2", false, ["deriveBits"]);
+    return hex(await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt, iterations: rounds }, key, 256));
+  };
+  const savePass = async (pass) => {
+    const salt = hex(crypto.getRandomValues(new Uint8Array(16)));
+    SET("adminPass", { v: 1, salt, rounds: PBKDF2_ROUNDS, hash: await hashPass(pass, salt) });
+  };
+  const checkPass = async (pass) => {
+    const stored = LS("adminPass", null);
+    if (typeof stored === "string") { if (pass !== stored) return false; await savePass(pass); return true; } // legacy plain text
+    if (!stored || !stored.salt || !stored.hash) return false;
+    const h = await hashPass(pass, stored.salt, stored.rounds || PBKDF2_ROUNDS);
+    let diff = h.length ^ stored.hash.length; for (let i = 0; i < h.length; i++) diff |= h.charCodeAt(i) ^ (stored.hash.charCodeAt(i) || 0);
+    return diff === 0;
+  };
+  // Slow down guessing: after 5 wrong tries, wait 30 seconds (doubling each time).
+  const lockInfo = () => LS("adminLock", { fails: 0, until: 0 });
   const renderGate = () => {
     const has = !!LS("adminPass", null);
     root.innerHTML = `
@@ -68,20 +91,34 @@
           <span class="gate-logo">${icon("leaf", 24)}</span>
           <h1>DanyJ Admin</h1>
           <p>${has ? "Enter your admin passcode to manage the shop." : "Create a passcode to protect the dashboard on this computer."}</p>
-          <label class="field"><span>${has ? "Passcode" : "New passcode"}</span><input id="g-pass" type="password" minlength="4" required autocomplete="${has ? "current-password" : "new-password"}"></label>
-          ${has ? "" : `<label class="field"><span>Repeat passcode</span><input id="g-pass2" type="password" minlength="4" required autocomplete="new-password"></label>`}
+          <label class="field"><span>${has ? "Passcode" : "New passcode"}</span><input id="g-pass" type="password" minlength="${has ? 4 : 8}" required autocomplete="${has ? "current-password" : "new-password"}"></label>
+          ${has ? "" : `<label class="field"><span>Repeat passcode</span><input id="g-pass2" type="password" minlength="8" required autocomplete="new-password"></label>`}
           <p class="form-error" id="g-err" role="alert"></p>
           <button class="btn btn-primary btn-block" type="submit">${icon("lock", 17)} ${has ? "Open dashboard" : "Create passcode"}</button>
           <p class="form-hint">Preview lock only. Before launch, admin access needs a real login on a server.</p>
           <a class="gate-back" href="index.html">← Back to the shop</a>
         </form>
       </main>`;
-    $("#gate").addEventListener("submit", (e) => {
+    $("#gate").addEventListener("submit", async (e) => {
       e.preventDefault();
-      const v = $("#g-pass").value, err = $("#g-err");
-      if (v.length < 4) return (err.textContent = "Use at least 4 characters.");
-      if (!has) { if (v !== $("#g-pass2").value) return (err.textContent = "The passcodes don't match."); SET("adminPass", v); }
-      else if (v !== LS("adminPass", "")) return (err.textContent = "That passcode isn't right.");
+      const v = $("#g-pass").value, err = $("#g-err"), btn = e.target.querySelector("button[type=submit]");
+      const lock = lockInfo();
+      if (lock.until > Date.now()) return (err.textContent = `Too many tries. Wait ${Math.ceil((lock.until - Date.now()) / 1000)} seconds.`);
+      if (!window.crypto || !crypto.subtle) return (err.textContent = "Open the dashboard over https to use the passcode.");
+      if (!has) {
+        if (v.length < 8) return (err.textContent = "Use at least 8 characters.");
+        if (v !== $("#g-pass2").value) return (err.textContent = "The passcodes don't match.");
+        btn.disabled = true; await savePass(v);
+      } else {
+        btn.disabled = true;
+        if (!(await checkPass(v))) {
+          const fails = lock.fails + 1;
+          SET("adminLock", { fails, until: fails >= 5 ? Date.now() + 30000 * 2 ** (fails - 5) : 0 });
+          btn.disabled = false;
+          return (err.textContent = "That passcode isn't right.");
+        }
+        SET("adminLock", { fails: 0, until: 0 });
+      }
       try { sessionStorage.setItem("danyj:admin", "1"); } catch (er) { /* session storage blocked */ }
       route();
     });
@@ -229,7 +266,7 @@
         <header><h2>${id ? "Edit product" : "Add product"}</h2><button type="button" class="icon-b" data-close-drawer aria-label="Close">${icon("close")}</button></header>
         <div class="drawer-body">
           <div class="img-up">
-            <div class="img-prev" id="img-prev" style="background:${(catById[p.category] || D.categories[0]).tint}">${p.image ? `<img src="${esc(p.image)}" alt="">` : `<span>${p.emoji || (catById[p.category] || {}).e || "🧺"}</span>`}</div>
+            <div class="img-prev" id="img-prev" style="background:${(catById[p.category] || D.categories[0]).tint}">${p.image ? `<img src="${esc(p.image)}" alt="">` : `<span>${esc(p.emoji || (catById[p.category] || {}).e || "🧺")}</span>`}</div>
             <div><label class="btn btn-ghost btn-sm file-btn">${icon("upload", 16)} ${p.image ? "Replace photo" : "Upload photo"}<input type="file" accept="image/*" id="img-in" hidden></label>
             ${p.image ? `<button type="button" class="btn btn-ghost btn-sm danger" data-img-remove>Remove</button>` : ""}
             <p class="form-hint">Square photo on a plain background works best. It's resized automatically.</p></div>
@@ -312,7 +349,7 @@
         ${discounts.length ? `<div class="table-wrap"><table class="ptable codes"><thead><tr><th>Code</th><th>Discount</th><th>Min spend</th><th>Ends</th><th>Used</th><th>Active</th><th></th></tr></thead><tbody>
           ${discounts.map((d, i) => { const expired = d.expires && new Date(d.expires + "T23:59:59") < new Date(); return `<tr>
             <td><b class="code">${esc(d.code)}</b></td>
-            <td>${d.type === "percent" ? `${d.value}% off` : d.type === "fixed" ? `${money(d.value)} off` : "Free delivery"}</td>
+            <td>${d.type === "percent" ? `${esc(d.value)}% off` : d.type === "fixed" ? `${money(d.value)} off` : "Free delivery"}</td>
             <td>${d.minSpend ? money(d.minSpend) : "—"}</td>
             <td>${d.expires ? `${new Date(d.expires).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}${expired ? ` <span class="st st-out">Ended</span>` : ""}` : "No end date"}</td>
             <td class="num">${d.uses || 0}</td>
@@ -434,7 +471,8 @@
     const head = (rows.shift() || []).map((h) => h.trim().toLowerCase());
     return rows.filter((r) => r.some((x) => x.trim())).map((r) => Object.fromEntries(head.map((h, i) => [h, (r[i] || "").trim()])));
   };
-  const csvCell = (v) => { const s = String(v == null ? "" : v); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+  // A leading = + - @ would make Excel/Sheets run the cell as a formula, so it is prefixed with '.
+  const csvCell = (v) => { let s = String(v == null ? "" : v); if (/^[=+\-@\t\r]/.test(s)) s = "'" + s; return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
   const download = (name, text, type) => { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500); };
   let pendingImport = null;
   const importCSV = (rows) => {
@@ -522,8 +560,12 @@
     if (t.id === "restore-in" && t.files[0]) {
       try {
         const b = JSON.parse(await t.files[0].text());
-        if (!Array.isArray(b.catalog)) throw new Error("bad");
-        SET("catalog", b.catalog); if (b.discounts) SET("discounts", b.discounts); if (b.storeSettings) SET("storeSettings", b.storeSettings); if (b.orders) SET("orders", b.orders);
+        if (!Array.isArray(b.catalog) || !b.catalog.every((p) => p && typeof p === "object")) throw new Error("bad");
+        // Restore only cleaned data: a backup file could have been edited by someone else.
+        SET("catalog", b.catalog.map(D.normalize).map(({ tint, badge, ...rest }) => rest));
+        if (Array.isArray(b.discounts)) SET("discounts", D.cleanDiscounts(b.discounts));
+        if (b.storeSettings) SET("storeSettings", D.cleanSettings(b.storeSettings));
+        if (b.orders) SET("orders", D.cleanOrders(b.orders));
         toast("Backup restored"); setTimeout(() => location.reload(), 600);
       } catch (er) { toast("That isn't a DanyJ backup file"); }
     }
