@@ -276,6 +276,7 @@
             <label class="field"><span>Category</span><select name="category" class="select">${D.categories.map((c) => `<option value="${c.id}" ${p.category === c.id ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select></label>
             <label class="field"><span>Label</span><select name="tag" class="select">${[["", "None"], ["New", "New"], ["Favourite", "Customer favourite"]].map(([v, l]) => `<option value="${v}" ${p.tag === v ? "selected" : ""}>${l}</option>`).join("")}</select></label>
           </div>
+          <label class="field"><span>Supplied by <em>the partner store that packs this product</em></span><select name="store" class="select">${D.stores.map((st) => `<option value="${st.id}" ${(p.store || D.storeByCategory[p.category]) === st.id ? "selected" : ""}>${esc(st.name)} · ${esc(st.area)}</option>`).join("")}</select></label>
           <div class="form-row two">
             <label class="field"><span>Price (£)</span><input name="price" type="number" step="0.01" min="0" value="${p.price === "" ? "" : Number(p.price).toFixed(2)}" required></label>
             <label class="field"><span>Was price (£) <em>for a sale</em></span><input name="wasPrice" type="number" step="0.01" min="0" value="${p.wasPrice ? Number(p.wasPrice).toFixed(2) : ""}" placeholder="Leave blank if not on sale"></label>
@@ -415,8 +416,18 @@
         <tfoot><tr><td></td><td>Subtotal</td><td>${money(o.subtotal)}</td></tr>${o.discount ? `<tr><td></td><td>Discount (${esc(o.code)})</td><td>−${money(o.discount)}</td></tr>` : ""}<tr><td></td><td>Delivery</td><td>${o.fee ? money(o.fee) : "Free"}</td></tr>${o.tip ? `<tr><td></td><td>Driver tip (pass to driver)</td><td>${money(o.tip)}</td></tr>` : ""}<tr class="t"><td></td><td>Total</td><td>${money(o.total)}</td></tr></tfoot></table></div>
       <div><h3>Delivery</h3><p>${esc(o.addressLine || "")}</p><p>${new Date(o.slotDate).toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" })}, ${esc(o.slotTime || "")}</p>
         ${o.phone ? `<p>Phone: ${esc(o.phone)}</p>` : ""}${o.safePlace ? `<p>If out: ${esc(o.safePlace)}</p>` : ""}${o.notes ? `<p>Notes: ${esc(o.notes)}</p>` : ""}
+        ${liveSection(o)}
         ${o.subs ? `<h3>If out of stock</h3><p><b>${esc({ similar: "Swap for something similar", refund: "Refund the item", call: "Call the customer first" }[o.subs] || o.subs)}</b></p>${o.noSwap && o.noSwap.length ? `<p>Don't swap: ${o.noSwap.map((id) => { const p = products.find((x) => x.id === id); return esc(p ? p.name : id); }).join(", ")}</p>` : ""}` : ""}</div>
     </div>`;
+  // Progress at each partner store and with its driver (from the store and driver apps).
+  const JOB_LABEL = { new: "Waiting for the store", accepted: "Store is packing", ready: "Packed, finding a driver", assigned: "Driver on the way to the store", picked: "Out for delivery", delivered: "Delivered", declined: "Store declined" };
+  const liveSection = (o) => {
+    if (!window.LIVE) return "";
+    const js = LIVE.orderJobs(o.id); if (!js.length) return "";
+    const ds = LIVE.drivers();
+    return `<h3>Stores & drivers</h3>${js.map((j) => { const st = LIVE.storeById[j.storeId], d = ds.find((x) => x.id === (j.driverId || (j.offer && j.offer.driverId)));
+      return `<p><b>${esc(st.name)}</b>: ${JOB_LABEL[j.status]}${j.status === "declined" && j.declineReason ? ` (${esc(j.declineReason)})` : ""}${d && j.status !== "ready" ? ` · ${esc(d.name)}` : j.status === "ready" && d ? ` · offered to ${esc(d.name)}` : ""}${j.out.length ? ` · out of stock: ${j.out.map((id) => { const p = products.find((x) => x.id === id); return esc(p ? p.name : id); }).join(", ")}` : ""}</p>`; }).join("")}`;
+  };
   const viewOrders = () => {
     const os = orders();
     const list = os.filter((o) => { const s = stageOf(o); return of === "all" || (of === "open" && s >= 0 && s < 3) || (of === "done" && s === 3) || (of === "cancelled" && s < 0); });
@@ -529,7 +540,7 @@
   };
   const rerender = () => { const y = window.scrollY; const focusId = document.activeElement && document.activeElement.id; route(); window.scrollTo(0, y); if (focusId && document.getElementById(focusId)) { const el = document.getElementById(focusId); el.focus(); if (["text", "search"].includes(el.type)) el.setSelectionRange(el.value.length, el.value.length); } };
   window.addEventListener("hashchange", () => { selected.clear(); route(); window.scrollTo(0, 0); });
-  window.addEventListener("storage", (e) => { if (e.key && e.key.startsWith("danyj:orders")) rerender(); });
+  window.addEventListener("storage", (e) => { if (e.key && (e.key.startsWith("danyj:orders") || e.key === "danyj:jobs")) rerender(); });
 
   /* ---------- Events ---------- */
   document.addEventListener("input", (e) => {
@@ -580,7 +591,7 @@
       if (!v.name.trim()) return (err.textContent = "Give the product a name.");
       if (isNaN(price) || price < 0) return (err.textContent = "Enter a price, like 4.99.");
       if (!isNaN(was) && was > 0 && was <= price) return (err.textContent = "The was price must be higher than the price, or leave it blank.");
-      const rec = { name: v.name.trim(), category: v.category, tag: v.tag, price: r2(price), wasPrice: isNaN(was) || was <= 0 ? undefined : r2(was), from: !!v.from,
+      const rec = { name: v.name.trim(), category: v.category, store: v.store, tag: v.tag, price: r2(price), wasPrice: isNaN(was) || was <= 0 ? undefined : r2(was), from: !!v.from,
         stock: v.stock === "" ? null : Math.max(0, parseInt(v.stock, 10) || 0), emoji: v.emoji.trim(), allergens: v.allergens.trim() || undefined, hidden: !v.live, image: editImage };
       if (v.pid) { const i = products.findIndex((p) => p.id === v.pid); products[i] = { ...products[i], ...rec }; }
       else products.unshift({ id: uniqueId(rec.name), ...rec });

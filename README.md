@@ -93,6 +93,46 @@ Higher-resolution originals exported from Shopify (Products → Export, or each 
 
 The four recipes (Jollof Rice, Egusi Soup, Ewa Agoyin, Peppered Goat Meat) each list their ingredients in `js/data.js`. "Shop the ingredients" opens the shop filtered to just those products.
 
+## Store and driver apps
+
+Two web apps, separate from the shop, for the partner stores and the drivers. Like the Deliveroo and Uber Eats tablets, they need no app store: open them in a browser and add them to the home screen.
+
+- **`store.html`, DanyJ Store (tablet at each partner store):**
+  - New orders arrive with a chime that repeats until someone deals with them. The tab flashes and a 5-minute reply timer counts down.
+  - Staff tap each item **In stock / Out of stock**. The card shows the customer's choice for missing items (swap, refund or call me), and any "don't swap" items.
+  - **Accept** with a prep time (10–45 min), or **Decline** with a reason.
+  - While packing, staff tick items off, then press **Ready for pickup**.
+  - "Ready for pickup" offers the order to the **nearest online driver who isn't already on a job**. The tablet shows who it's offered to, their distance and the countdown, then "Driver is on the way" and "Out for delivery".
+- **`driver.html`, DanyJ Driver (each driver's phone):**
+  - **Go online** shares the phone's location. A delivery offer fills the screen with a 60-second countdown and chime, showing the store, distance, drop-off area and pay (£3.50 pickup + 75p a mile + any tip).
+  - **Decline**, or letting the countdown run out, passes the offer to the next-nearest driver.
+  - Once accepted: *Navigate to store* (Google Maps) → **I've collected it** → *Navigate* / *Call* the customer → **Delivered**. The home screen shows today's deliveries and earnings.
+- **How it ties into the shop:**
+  - Every product has a supplying store, which you can set in Admin → Products → Supplied by. Checkout splits an order into one job per store.
+  - The customer's order page follows each step, e.g. "Driver 2 is on the way to you" or "Out of stock, refunded: Palm Oil". Admin → Orders shows each store's progress and driver.
+- **Partner stores:** the five stores in `js/data.js` (`stores`) are **placeholders**. Put in each real store's name, area and map position, the latitude and longitude, which you get by right-clicking the shop in Google Maps. `storeByCategory` sets which store supplies each category by default.
+- **Try it on one computer:** open `store.html` in one tab (pick Partner Store 1, then *Start taking orders*) and `driver.html` in another. Pick a driver, set *Location* to *Testing: near Partner Store 1* and tap *Go online*. Then place an order in the shop. Tabs update each other live.
+
+**Devices for the stores**
+- Any Android tablet, 8 to 11 inches, works: for example a Samsung Galaxy Tab A9 or a Lenovo Tab M11, around £100–£180 each.
+- Use the shop's Wi-Fi, or a tablet with a 4G SIM if the Wi-Fi is unreliable.
+- Add a stand, and keep it plugged in.
+- On each tablet:
+  1. Open the store app link in Chrome.
+  2. Menu → *Add to Home screen*.
+  3. Open it from the home-screen icon, pick the store, and tap *Start taking orders*.
+  4. Turn the volume up.
+  5. Turn on *Screen pinning* (Android Settings → Security) so staff can't wander off the app.
+- Drivers use their own phones the same way.
+
+**Before real stores and drivers can use it**
+
+At the moment orders move between tabs in **one browser** only. For tablets and phones in different places:
+1. **A live database:** Supabase is the best fit, using Realtime. Every read and write already goes through `js/live.js`, so only its storage functions need swapping.
+2. **Proper logins** for each store and driver, replacing today's "pick your store/driver" screen. Then row-level security, so a store sees only its own orders and a driver only their offer.
+3. **Notifications when the app is closed** (Web Push, or later a small native app). Today alerts only sound while the app is open, which is why the tablet stays on.
+4. **Later:** store opening hours and a "pause orders" switch, several orders per driver trip (the business case's batching), a photo as proof of delivery, and printed order slips.
+
 ## Security
 
 A security pass was done on 4 December 2026. This is a static site with no server yet: accounts, orders and the admin dashboard only save to the visitor's own browser. So its main risks were in the browser itself, and the real risks arrive with the backend.
@@ -116,7 +156,7 @@ A security pass was done on 4 December 2026. This is a static site with no serve
 - Rate-limit sign-in, sign-up, password reset, the newsletter form and checkout on the server.
 - Keep API keys in the host's environment settings, never in `js/`. Anything in `js/` is public.
 
-**Deploy only the site files:** `index.html`, `shop.html`, `account.html`, `admin.html`, `css/`, `js/`, `assets/` and `_headers`. Leave out:
+**Deploy only the site files:** `index.html`, `shop.html`, `account.html`, `admin.html`, `store.html`, `driver.html`, the two `.webmanifest` files, `css/`, `js/`, `assets/` and `_headers`. Leave out:
 - `.git/`, `screenshots/` (source photos from other shops);
 - `docs/`, `marketing/` and `README.md`.
 
@@ -137,6 +177,9 @@ shop.html         Shop / catalogue page
 account.html      Customer account and checkout
 admin.html        Admin dashboard (css/admin.css)
 _headers          Security headers for Netlify / Cloudflare Pages
+store.html        Store tablet app (js/store.js, css/ops.css)
+driver.html       Driver phone app (js/driver.js, css/ops.css)
+js/live.js        Orders per store, drivers and nearest-driver dispatch
 css/styles.css    All styling (design tokens at the top)
 js/data.js        Catalogue, recipes + store details  ← edit this
 js/app.js         Shared header, footer, basket, product cards

@@ -254,6 +254,21 @@
     ],
   };
 
+  /* ---------- Partner stores ----------
+   * The African stores that supply and pack orders. Names and map positions are
+   * PLACEHOLDERS: replace them with the real stores (lat/lng from Google Maps:
+   * right-click the shop → copy the numbers). Each product is supplied by one store;
+   * byCategory sets the default, and Admin → Products can change it per product.
+   */
+  const stores = [
+    { id: "s1", name: "Partner Store 1", area: "Glasgow Southside", lat: 55.8337, lng: -4.2617 },
+    { id: "s2", name: "Partner Store 2", area: "Glasgow City Centre", lat: 55.8609, lng: -4.2514 },
+    { id: "s3", name: "Partner Store 3", area: "Glasgow West End", lat: 55.8747, lng: -4.2930 },
+    { id: "s4", name: "Partner Store 4", area: "Glasgow East End", lat: 55.8512, lng: -4.2141 },
+    { id: "s5", name: "Partner Store 5", area: "Edinburgh Leith", lat: 55.9700, lng: -3.1720 },
+  ];
+  const storeByCategory = { grains: "s1", swallow: "s1", meat: "s2", veg: "s3", oils: "s4", drinks: "s5", snacks: "s5", wholesale: "s2" };
+
   const products = [];
   Object.entries(catalogue).forEach(([category, list]) => {
     list.forEach(([name, price, o = {}]) => {
@@ -268,6 +283,7 @@
         tag: o.badge || "",
         badge: o.was ? "Sale" : o.badge,
         stock: null, // null = stock not tracked
+        store: storeByCategory[category] || stores[0].id,
         image: o.img ? `assets/img/products/${o.img}.webp` : null,
         emoji: o.e || cat.e,
         tint: cat.tint,
@@ -306,6 +322,7 @@
     return { ...p, id: safeId(p.id), name: String(p.name == null ? "" : p.name).slice(0, 200), price: Number(p.price) || 0, wasPrice: was, category: cat.id, tint: cat.tint,
       emoji: String(p.emoji || cat.e).slice(0, 8), image: safeImage(p.image), tag: ["New", "Favourite"].includes(p.tag) ? p.tag : "",
       allergens: p.allergens ? String(p.allergens).slice(0, 300) : undefined, from: !!p.from, hidden: !!p.hidden,
+      store: stores.some((s) => s.id === p.store) ? p.store : storeByCategory[cat.id] || stores[0].id,
       stock: p.stock === "" || p.stock == null ? null : Math.max(0, parseInt(p.stock, 10) || 0),
       badge: was ? "Sale" : (["New", "Favourite"].includes(p.tag) ? p.tag : undefined) };
   };
@@ -332,7 +349,7 @@
   Object.assign(store, cleanSettings(LS("storeSettings", {})));
 
   window.DANYJ = {
-    store, categories, recipes, slug, defaults, normalize, safeId, cleanSettings, cleanOrders, cleanDiscounts,
+    store, stores, storeByCategory, categories, recipes, slug, defaults, normalize, safeId, cleanSettings, cleanOrders, cleanDiscounts,
     products: all.filter((p) => !p.hidden),
     allProducts: all,
     discounts: cleanDiscounts(LS("discounts", [])),

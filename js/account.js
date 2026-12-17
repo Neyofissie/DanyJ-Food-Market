@@ -35,6 +35,8 @@
   const stageOf = (o) => {
     if (o.cancelled) return -1;
     if (o.status != null) return o.status; // set by the shop in Admin → Orders
+    const live = window.LIVE && LIVE.orderStage(o.id); // from the partner stores and drivers
+    if (live != null) return live;
     const hrs = (Date.now() - o.placed) / 36e5;
     return hrs < 0.5 ? 0 : hrs < 4 ? 1 : hrs < 24 ? 2 : 3;
   };
@@ -308,6 +310,17 @@
       </div>`;
   };
 
+  // Live updates from the partner stores and drivers: who is delivering, and anything refunded.
+  const liveNote = (o) => {
+    if (!window.LIVE) return "";
+    const js = LIVE.orderJobs(o.id), notes = [];
+    const ds = LIVE.drivers();
+    js.filter((j) => j.status === "assigned" || j.status === "picked").forEach((j) => { const d = ds.find((x) => x.id === j.driverId); if (d) notes.push(`${icon("truck", 15)} ${esc(d.name)} ${j.status === "picked" ? "is on the way to you" : "is collecting your order"}`); });
+    const refunded = js.flatMap((j) => (j.status === "declined" ? Object.keys(j.items) : j.out)).filter((id) => byId[id]);
+    if (refunded.length) notes.push(`${icon("repeat", 15)} Out of stock, refunded: ${refunded.map((id) => esc(byId[id].name)).join(", ")}`);
+    return notes.map((n) => `<span class="live-note">${n}</span>`).join("");
+  };
+
   /* ---------- Orders ---------- */
   const viewOrders = () => {
     const orders = getOrders();
@@ -323,7 +336,7 @@
         </header>
         <div class="order-body">
           <div class="thumb-stack">${ids.slice(0, 6).map((id) => thumb(byId[id])).join("")}${ids.length > 6 ? `<span class="more">+${ids.length - 6}</span>` : ""}</div>
-          <div class="order-meta"><span>${icon("truck", 15)} ${st === 3 ? "Delivered" : "Arriving"} ${fmtDate(o.slotDate, { weekday: "short", day: "numeric", month: "short" })}, ${esc(o.slotTime)}</span><span>${icon("pin", 15)} ${esc(o.addressLine)}</span></div>
+          <div class="order-meta"><span>${icon("truck", 15)} ${st === 3 ? "Delivered" : "Arriving"} ${fmtDate(o.slotDate, { weekday: "short", day: "numeric", month: "short" })}, ${esc(o.slotTime)}</span><span>${icon("pin", 15)} ${esc(o.addressLine)}</span>${liveNote(o)}</div>
           <b class="order-total">${money(o.total)}</b>
         </div>
         <div class="order-actions">
@@ -554,6 +567,7 @@
     const order = { id: String(Date.now()).slice(-6), placed: Date.now(), items, subtotal: sub, discount: disc.amount, code: disc.d ? disc.d.code : "", fee, tip: chosen.tip, subs: chosen.subs, noSwap, total: Math.max(0, sub - disc.amount) + fee + chosen.tip,
       customer: `${u.first || ""} ${u.last || ""}`.trim(), email: u.email || "", phone: addr.phone || u.phone || "", safePlace: getPrefs().safePlace, notes: getPrefs().notes, slotDate: chosen.day, slotTime: chosen.time, addressLine: `${addr.line1}, ${addr.postcode}` };
     save("orders", [order, ...getOrders()]);
+    if (window.LIVE) LIVE.createJobs(order); // sends each partner store its part of the order
     Object.entries(items).forEach(([id, q]) => D.adjustStock(id, -q));
     if (disc.d) D.saveDiscounts((D.discounts || []).map((d) => (d.code === disc.d.code ? { ...d, uses: (d.uses || 0) + 1 } : d)));
     chosen.code = ""; chosen.tip = 0;
@@ -566,4 +580,6 @@
   };
 
   route();
+  // Re-draw order pages when a store or driver updates an order (not checkout: it may be mid-edit).
+  if (window.LIVE) LIVE.on((k) => { if ((k === "jobs" || k === "drivers") && /^#?(orders|overview)?$/.test(location.hash)) route(); });
 })();
