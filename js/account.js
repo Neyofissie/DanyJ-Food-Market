@@ -35,7 +35,7 @@
   const stageOf = (o) => {
     if (o.cancelled) return -1;
     if (o.status != null) return o.status; // set by the shop in Admin → Orders
-    const live = window.LIVE && LIVE.orderStage(o.id); // from the partner stores and drivers
+    const live = window.LIVE && LIVE.orderStage(o.serverId || o.id); // from the partner stores and drivers
     if (live != null) return live;
     const hrs = (Date.now() - o.placed) / 36e5;
     return hrs < 0.5 ? 0 : hrs < 4 ? 1 : hrs < 24 ? 2 : 3;
@@ -102,7 +102,7 @@
             <label class="field"><span>Password</span><input id="f-pass" type="password" autocomplete="${mode === "create" ? "new-password" : "current-password"}" minlength="6" required></label>
             <p class="form-error" id="auth-error" role="alert"></p>
             <button class="btn btn-primary btn-block" type="submit">${mode === "create" ? "Create account" : "Sign in"} ${icon("arrow", 18)}</button>
-            <p class="form-hint">${icon("shield", 14)} Preview only: your details stay in this browser until secure sign-in is connected.</p>
+            <p class="form-hint">${icon("shield", 14)} ${window.LIVE && LIVE.remote ? "Your account is protected by secure sign-in. Your password is never stored on this device." : "Preview only: your details stay in this browser until secure sign-in is connected."}</p>
           </form>
         </div>
       </section>`;
@@ -116,6 +116,7 @@
       if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return (err.textContent = "Enter a valid email address, like name@example.com.");
       if (pass.length < 6) return (err.textContent = "Your password needs at least 6 characters.");
       const existing = getUser();
+      if (window.LIVE && LIVE.remote) { liveAuth(mode, email, pass, existing, err, e.target.querySelector("button[type=submit]")); return; }
       if (mode === "signin") {
         if (!existing || existing.email.toLowerCase() !== email.toLowerCase()) return (err.textContent = "We couldn't find an account with that email in this browser. Create an account instead.");
         save("signedIn", true);
@@ -126,6 +127,27 @@
       toast(mode === "create" ? "Welcome to DanyJ!" : "Signed in");
       route();
     });
+  };
+
+  // Live database sign-in: Supabase checks the password; name and phone travel with the account.
+  const liveAuth = async (mode, email, pass, existing, err, btn) => {
+    btn.disabled = true; err.textContent = "";
+    try {
+      if (mode === "create") {
+        const profile = { first: $("#f-first").value.trim(), last: $("#f-last").value.trim(), phone: $("#f-phone").value.trim() };
+        if (pass.length < 8) { btn.disabled = false; return (err.textContent = "Use at least 8 characters for your password."); }
+        const r = await LIVE.auth.signUp(email, pass, { ...profile, app: "shop" });
+        save("user", { ...profile, email, since: (existing && existing.since) || Date.now() });
+        if (r.needsConfirm) { btn.disabled = false; err.textContent = ""; toast("Check your email and tap the link to confirm, then sign in"); renderSignIn("signin"); return; }
+      } else {
+        const u = await LIVE.auth.signIn(email, pass);
+        const m = u.user_metadata || {};
+        if (!existing || existing.email.toLowerCase() !== email.toLowerCase()) save("user", { first: m.first || "", last: m.last || "", phone: m.phone || "", email, since: Date.parse(u.created_at) || Date.now() });
+      }
+      save("signedIn", true);
+      toast(mode === "create" ? "Welcome to DanyJ!" : "Signed in");
+      route();
+    } catch (er) { btn.disabled = false; err.textContent = /invalid login/i.test(er.message) ? "That email and password don't match." : er.message; }
   };
 
   /* ---------- Shell (sidebar + content) ---------- */
@@ -313,7 +335,7 @@
   // Live updates from the partner stores and drivers: who is delivering, and anything refunded.
   const liveNote = (o) => {
     if (!window.LIVE) return "";
-    const js = LIVE.orderJobs(o.id), notes = [];
+    const js = LIVE.orderJobs(o.serverId || o.id), notes = [];
     const ds = LIVE.drivers();
     js.filter((j) => j.status === "assigned" || j.status === "picked").forEach((j) => { const d = ds.find((x) => x.id === j.driverId); if (d) notes.push(`${icon("truck", 15)} ${esc(d.name)} ${j.status === "picked" ? "is on the way to you" : "is collecting your order"}`); });
     const refunded = js.flatMap((j) => (j.status === "declined" ? Object.keys(j.items) : j.out)).filter((id) => byId[id]);
@@ -447,7 +469,7 @@
   /* ---------- Router ---------- */
   const VIEWS = { overview: viewOverview, basket: viewBasket, orders: viewOrders, favourites: viewFavourites, addresses: viewAddresses, payment: viewPayment, settings: viewSettings };
   const route = () => {
-    const signedIn = getUser() && store.get("signedIn", false);
+    const signedIn = getUser() && store.get("signedIn", false) && (!(window.LIVE && LIVE.remote) || LIVE.auth.user());
     if (!signedIn) { renderSignIn(getUser() ? "signin" : "create"); document.title = "Sign in — " + S.fullName; return; }
     const id = (location.hash || "#overview").slice(1);
     const active = VIEWS[id] ? id : "overview";
@@ -519,7 +541,7 @@
     const t = e.target.closest("[data-signout],[data-wipe],[data-day],[data-time],[data-tip],[data-place],[data-again],[data-toggle],[data-cancel],[data-addr-new],[data-addr-edit],[data-addr-del],[data-addr-default],[data-addr-cancel]");
     if (!t) return;
     const d = t.dataset;
-    if ("signout" in d) { save("signedIn", false); toast("Signed out"); location.hash = ""; route(); }
+    if ("signout" in d) { save("signedIn", false); if (window.LIVE && LIVE.remote) LIVE.auth.signOut(); toast("Signed out"); location.hash = ""; route(); }
     else if ("wipe" in d) {
       const c = $("#wipe-confirm");
       if (t.dataset.armed) { ["user", "signedIn", "orders", "addresses", "prefs"].forEach((k) => { try { localStorage.removeItem("danyj:" + k); } catch (er) { /* storage blocked */ } }); toast("Account data deleted"); location.hash = ""; route(); }
@@ -553,7 +575,7 @@
     }
   });
 
-  const placeOrder = (btn) => {
+  const placeOrder = async (btn) => {
     const addr = getAddresses().find((a) => a.id === chosen.addr);
     if (!addr) { toast("Add a delivery address first"); return; }
     const items = { ...store.get("cart", {}) };
@@ -566,8 +588,16 @@
     const noSwap = chosen.subs === "similar" ? getNoSwap().filter((id) => items[id]) : [];
     const order = { id: String(Date.now()).slice(-6), placed: Date.now(), items, subtotal: sub, discount: disc.amount, code: disc.d ? disc.d.code : "", fee, tip: chosen.tip, subs: chosen.subs, noSwap, total: Math.max(0, sub - disc.amount) + fee + chosen.tip,
       customer: `${u.first || ""} ${u.last || ""}`.trim(), email: u.email || "", phone: addr.phone || u.phone || "", safePlace: getPrefs().safePlace, notes: getPrefs().notes, slotDate: chosen.day, slotTime: chosen.time, addressLine: `${addr.line1}, ${addr.postcode}` };
-    save("orders", [order, ...getOrders()]);
-    if (window.LIVE) LIVE.createJobs(order); // sends each partner store its part of the order
+    if (window.LIVE && LIVE.remote) {
+      // Live: the server checks prices, works out the fee and sends each partner store its part.
+      btn.disabled = true;
+      try { order.serverId = await LIVE.createJobs(order); order.id = order.serverId; }
+      catch (er) { btn.disabled = false; toast(er.message); return; }
+      save("orders", [order, ...getOrders()]);
+    } else {
+      save("orders", [order, ...getOrders()]);
+      if (window.LIVE) LIVE.createJobs(order); // sends each partner store its part of the order
+    }
     Object.entries(items).forEach(([id, q]) => D.adjustStock(id, -q));
     if (disc.d) D.saveDiscounts((D.discounts || []).map((d) => (d.code === disc.d.code ? { ...d, uses: (d.uses || 0) + 1 } : d)));
     chosen.code = ""; chosen.tip = 0;
@@ -579,7 +609,8 @@
     setTimeout(() => { location.hash = "orders"; }, 900);
   };
 
-  route();
+  // With the live database, wait to know who is signed in before drawing.
+  (window.LIVE ? LIVE.ready : Promise.resolve()).then(route);
   // Re-draw order pages when a store or driver updates an order (not checkout: it may be mid-edit).
-  if (window.LIVE) LIVE.on((k) => { if ((k === "jobs" || k === "drivers") && /^#?(orders|overview)?$/.test(location.hash)) route(); });
+  if (window.LIVE) LIVE.on((k) => { if ((k === "jobs" || k === "drivers" || k === "auth") && /^#?(orders|overview)?$/.test(location.hash)) route(); });
 })();

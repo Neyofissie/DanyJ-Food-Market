@@ -111,7 +111,7 @@ Two web apps, separate from the shop, for the partner stores and the drivers. Li
   - Every product has a supplying store, which you can set in Admin → Products → Supplied by. Checkout splits an order into one job per store.
   - The customer's order page follows each step, e.g. "Driver 2 is on the way to you" or "Out of stock, refunded: Palm Oil". Admin → Orders shows each store's progress and driver.
 - **Partner stores:** the five stores in `js/data.js` (`stores`) are **placeholders**. Put in each real store's name, area and map position, the latitude and longitude, which you get by right-clicking the shop in Google Maps. `storeByCategory` sets which store supplies each category by default.
-- **Try it on one computer:** open `store.html` in one tab (pick Partner Store 1, then *Start taking orders*) and `driver.html` in another. Pick a driver, set *Location* to *Testing: near Partner Store 1* and tap *Go online*. Then place an order in the shop. Tabs update each other live.
+- **Try it on one computer (preview mode, with `supabaseUrl` set to `""`):** open `store.html` in one tab (pick Partner Store 1, then *Start taking orders*) and `driver.html` in another. Pick a driver, set *Location* to *Testing: near Partner Store 1* and tap *Go online*. Then place an order in the shop. Tabs update each other live.
 
 **Devices for the stores**
 - Any Android tablet, 8 to 11 inches, works: for example a Samsung Galaxy Tab A9 or a Lenovo Tab M11, around £100–£180 each.
@@ -125,13 +125,53 @@ Two web apps, separate from the shop, for the partner stores and the drivers. Li
   5. Turn on *Screen pinning* (Android Settings → Security) so staff can't wander off the app.
 - Drivers use their own phones the same way.
 
-**Before real stores and drivers can use it**
+## Live database (Supabase)
 
-At the moment orders move between tabs in **one browser** only. For tablets and phones in different places:
-1. **A live database:** Supabase is the best fit, using Realtime. Every read and write already goes through `js/live.js`, so only its storage functions need swapping.
-2. **Proper logins** for each store and driver, replacing today's "pick your store/driver" screen. Then row-level security, so a store sees only its own orders and a driver only their offer.
-3. **Notifications when the app is closed** (Web Push, or later a small native app). Today alerts only sound while the app is open, which is why the tablet stays on.
-4. **Later:** store opening hours and a "pause orders" switch, several orders per driver trip (the business case's batching), a photo as proof of delivery, and printed order slips.
+The shop, store and driver apps share one live database: the Supabase project **danyj-food-market**, hosted in London on the free plan. The address and publishable key are in `js/config.js`. Both are meant to be public, because row-level security decides who can see what. Setting `supabaseUrl` to `""` switches everything back to the one-browser preview.
+
+- **What's live:**
+  - **Customer accounts:** passwords are checked by Supabase, and new accounts confirm their email.
+  - **Checkout:** sends the basket to the server. The server prices it from its own product list, works out the delivery fee, and splits it into one job per partner store. It never trusts prices from the browser.
+  - **Store and driver apps:** staff and drivers sign in on their own devices, and orders, offers and status changes appear on every screen within a second or two.
+  - **Nearest-driver dispatch:** runs on the server. A background job re-checks every minute, so expired offers still move on when nobody has an app open.
+- **Who sees what (row-level security):**
+  - a store sees only its own orders;
+  - a driver sees only the job offered or assigned to them;
+  - a customer sees only their own orders.
+  - Every change goes through a server function that checks who is asking. Supabase's own security checks were run, and the one real warning was fixed.
+- **Files:** the database structure is in `supabase/migrations/`. The stores and product prices are in `supabase/seed.sql`, generated from `js/data.js`.
+
+**Adding people.** Until there's an admin screen for this, send DanyJ's developer the emails, or run these in Supabase → SQL Editor:
+1. **You as admin:** create an account in the shop, then run
+   `insert into public.admins (user_id) select id from auth.users where email = 'you@example.com';`
+2. **Store staff:**
+   - Each store creates an account (the shop's *Create account* works) and confirms their email.
+   - Then link it to the store:
+     `insert into public.store_staff (user_id, store_id) select id, 's1' from auth.users where email = 'store@example.com';`
+     The store ids are `s1`–`s5`: see `public.stores`.
+   - They then sign in on the tablet's store app.
+3. **Drivers:**
+   - They sign up in the driver app (*New driver*) and confirm their email.
+   - Check their licence, right to work and courier insurance, then approve them:
+     `update public.drivers set approved = true where id = (select id from auth.users where email = 'driver@example.com');`
+   - The app moves on by itself once they're approved.
+4. **Real store details:** update the 5 placeholder stores in both places:
+   - `js/data.js`;
+   - `public.stores`, via the Table Editor or by re-running `supabase/seed.sql`.
+
+**To do in the Supabase dashboard before launch**
+- *Authentication → URL Configuration → Site URL:* set it to the shop's real address. Confirmation emails link back to it.
+- *Authentication → Emails:* the built-in sender only allows a few emails an hour. Add your own SMTP, for example your email provider or Resend, before customers sign up in numbers.
+- **Free plan:** projects pause after a week with no activity. Move to the Pro plan before real customers depend on it.
+
+**Not on the database yet**
+- **Product and price edits in `admin.html`:** they still save to that browser only. Keep `js/data.js` and the database in step by regenerating `supabase/seed.sql` and running it. The server charges its own prices, so the two must match.
+- **Discount codes:** the server doesn't apply them yet, so its order total ignores them.
+- **Payments:** not taken yet (Stripe is next).
+- **Store opening hours** and a pause switch.
+- **Notifications when an app is closed** (Web Push). Today alerts only sound while the app is open, which is why the tablet stays on.
+- **Batching** several orders into one driver trip.
+- **Proof-of-delivery photos.**
 
 ## Security
 
@@ -156,9 +196,9 @@ A security pass was done on 4 December 2026. This is a static site with no serve
 - Rate-limit sign-in, sign-up, password reset, the newsletter form and checkout on the server.
 - Keep API keys in the host's environment settings, never in `js/`. Anything in `js/` is public.
 
-**Deploy only the site files:** `index.html`, `shop.html`, `account.html`, `admin.html`, `store.html`, `driver.html`, the two `.webmanifest` files, `css/`, `js/`, `assets/` and `_headers`. Leave out:
+**Deploy only the site files:** `index.html`, `shop.html`, `account.html`, `admin.html`, `store.html`, `driver.html`, the two `.webmanifest` files, `css/`, `js/` (including `js/vendor/`), `assets/` and `_headers`. Leave out:
 - `.git/`, `screenshots/` (source photos from other shops);
-- `docs/`, `marketing/` and `README.md`.
+- `docs/`, `marketing/`, `supabase/` (database set-up files) and `README.md`.
 
 ## Still to connect before going live
 
@@ -179,7 +219,10 @@ admin.html        Admin dashboard (css/admin.css)
 _headers          Security headers for Netlify / Cloudflare Pages
 store.html        Store tablet app (js/store.js, css/ops.css)
 driver.html       Driver phone app (js/driver.js, css/ops.css)
-js/live.js        Orders per store, drivers and nearest-driver dispatch
+js/live.js        Orders per store, drivers and dispatch (preview in-browser, or live via Supabase)
+js/config.js      Supabase project address and publishable key
+js/vendor/        Supabase client 2.119.0 (MIT)
+supabase/         Database migrations and seed data
 css/styles.css    All styling (design tokens at the top)
 js/data.js        Catalogue, recipes + store details  ← edit this
 js/app.js         Shared header, footer, basket, product cards

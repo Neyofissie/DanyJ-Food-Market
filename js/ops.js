@@ -48,7 +48,43 @@
     get(k) { try { const v = sessionStorage.getItem("danyj:" + k); if (v) return JSON.parse(v); } catch (e) { /* blocked */ } return window.LIVE.read(k, null); },
     set(k, v) { try { sessionStorage.setItem("danyj:" + k, JSON.stringify(v)); } catch (e) { /* blocked */ } window.LIVE.write(k, v); },
   };
+  // Sign-in (and, for drivers, sign-up) screen used when the live database is connected.
+  const authView = ({ title, iconName, intro, signup, mode = "signin", msg = "" }) => `
+    <main class="ops-start">
+      <span class="ops-logo">${icon(iconName, 30)}</span>
+      <h1>${esc(title)}</h1>
+      <p>${esc(intro)}</p>
+      ${signup ? `<div class="auth-switch"><button class="${mode === "signin" ? "on" : ""}" data-auth-mode="signin">Sign in</button><button class="${mode === "signup" ? "on" : ""}" data-auth-mode="signup">New driver</button></div>` : ""}
+      <form class="ops-form" id="ops-auth" novalidate>
+        ${mode === "signup" ? `<label>Your name<input name="name" autocomplete="name" required maxlength="40"></label>
+        <label>Vehicle<select name="vehicle"><option>Car</option><option>Van</option><option>Motorbike</option><option>Bicycle</option></select></label>` : ""}
+        <label>Email<input name="email" type="email" autocomplete="email" required></label>
+        <label>Password<input name="password" type="password" autocomplete="${mode === "signup" ? "new-password" : "current-password"}" minlength="8" required></label>
+        <p class="ops-msg" role="alert">${esc(msg)}</p>
+        <button class="btn btn-primary big-btn" type="submit">${mode === "signup" ? "Create driver account" : "Sign in"}</button>
+      </form>
+    </main>`;
+  // Reads the form, signs in or up, and reports back. onDone(result) re-renders.
+  const bindAuth = (root, { mode, meta, onDone }) => {
+    const form = root.querySelector("#ops-auth"); if (!form) return;
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const f = new FormData(form), out = form.querySelector(".ops-msg"), btn = form.querySelector("button[type=submit]");
+      const email = String(f.get("email") || "").trim(), password = String(f.get("password") || "");
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return (out.textContent = "Enter a valid email address.");
+      if (password.length < 8) return (out.textContent = "Passwords need at least 8 characters.");
+      btn.disabled = true; out.textContent = "";
+      try {
+        if (mode === "signup") {
+          const name = String(f.get("name") || "").trim();
+          if (!name) { btn.disabled = false; return (out.textContent = "Enter your name."); }
+          const r = await window.LIVE.auth.signUp(email, password, { ...meta, name, vehicle: f.get("vehicle") });
+          onDone(r.needsConfirm ? "Check your email and tap the link to confirm, then sign in here." : "");
+        } else { await window.LIVE.auth.signIn(email, password); onDone(""); }
+      } catch (er) { btn.disabled = false; out.textContent = /invalid login/i.test(er.message) ? "That email and password don't match." : er.message; }
+    });
+  };
   const mapsTo = (dest) => `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(dest)}`;
 
-  window.OPS = { device, $, esc, money, byId, icon, mmss, hhmm, isToday, unlockSound, chime, keepAwake, mapsTo };
+  window.OPS = { authView, bindAuth, device, $, esc, money, byId, icon, mmss, hhmm, isToday, unlockSound, chime, keepAwake, mapsTo };
 })();

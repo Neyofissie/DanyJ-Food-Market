@@ -9,8 +9,8 @@
  *
  * PREVIEW: everything is kept in this browser's localStorage and synced between tabs, so
  * the shop, store and driver apps can be tried side by side on one computer. For real
- * stores and drivers on their own devices, swap read/write below for a database with
- * live updates (e.g. Supabase Realtime): the rest of the code calls only this API.
+ * stores and drivers on their own devices, js/config.js points at the Supabase database and
+ * the second half of this file swaps the storage for it (same API, so the apps don't change).
  */
 (function () {
   "use strict";
@@ -36,13 +36,13 @@
   const str = (v, n = 200) => (v == null ? "" : String(v).slice(0, n));
   const num = (v) => (isFinite(Number(v)) ? Number(v) : 0);
   const cleanJob = (j) => ({
-    id: str(j.id, 40).replace(/[^a-z0-9-]/gi, ""), orderId: str(j.orderId, 20).replace(/[^A-Za-z0-9]/g, ""),
+    id: str(j.id, 60).replace(/[^a-z0-9-]/gi, ""), orderId: str(j.orderId, 20).replace(/[^A-Za-z0-9]/g, ""),
     storeId: storeById[j.storeId] ? j.storeId : null, status: STATUSES.includes(j.status) ? j.status : "new",
     items: Object.fromEntries(Object.entries(j.items || {}).map(([id, q]) => [D.safeId(id), Math.max(0, parseInt(q, 10) || 0)]).filter(([, q]) => q)),
     out: Array.isArray(j.out) ? j.out.map(D.safeId) : [], picked: Array.isArray(j.picked) ? j.picked.map(D.safeId) : [],
     created: num(j.created), acceptedAt: num(j.acceptedAt), prepMins: num(j.prepMins), readyAt: num(j.readyAt), pickedAt: num(j.pickedAt), deliveredAt: num(j.deliveredAt),
-    declineReason: str(j.declineReason, 80), driverId: str(j.driverId, 20) || null, tried: Array.isArray(j.tried) ? j.tried.map((t) => str(t, 20)) : [],
-    offer: j.offer && j.offer.driverId ? { driverId: str(j.offer.driverId, 20), expires: num(j.offer.expires) } : null, lastTry: num(j.lastTry),
+    declineReason: str(j.declineReason, 80), driverId: str(j.driverId, 40) || null, tried: Array.isArray(j.tried) ? j.tried.map((t) => str(t, 40)) : [],
+    offer: j.offer && j.offer.driverId ? { driverId: str(j.offer.driverId, 40), expires: num(j.offer.expires) } : null, lastTry: num(j.lastTry),
     customer: str(j.customer, 80), phone: str(j.phone, 30), address: str(j.address, 160), slot: str(j.slot, 80), subs: str(j.subs, 10), noSwap: Array.isArray(j.noSwap) ? j.noSwap.map(D.safeId) : [],
     notes: str(j.notes, 200), safePlace: str(j.safePlace, 60), tip: num(j.tip),
   });
@@ -58,7 +58,7 @@
   const drivers = () => {
     const saved = read("drivers", null);
     const list = Array.isArray(saved) && saved.length ? saved : DEMO_DRIVERS.map((d) => ({ ...d, online: false }));
-    return list.filter((d) => d && typeof d === "object").map((d) => ({ id: str(d.id, 20).replace(/[^a-z0-9-]/gi, ""), name: str(d.name, 40) || "Driver", vehicle: str(d.vehicle, 20),
+    return list.filter((d) => d && typeof d === "object").map((d) => ({ id: str(d.id, 40).replace(/[^a-z0-9-]/gi, ""), name: str(d.name, 40) || "Driver", vehicle: str(d.vehicle, 20),
       online: !!d.online, lat: d.lat == null ? null : num(d.lat), lng: d.lng == null ? null : num(d.lng), seen: num(d.seen) })).filter((d) => d.id);
   };
   const saveDrivers = (list) => write("drivers", list);
@@ -148,6 +148,145 @@
   };
   const orderJobs = (orderId) => jobs().filter((j) => j.orderId === orderId);
 
-  window.LIVE = { on, read, write, jobs, drivers, updateDriver, storeById, cleanJob, isOnline, busyDriver, km, fmtKm, candidates,
+  window.LIVE = { remote: false, ready: Promise.resolve(), auth: null, _emit: emit, on, read, write, jobs, drivers, updateDriver, storeById, cleanJob, isOnline, busyDriver, km, fmtKm, candidates,
     createJobs, tick, act, orderStage, orderJobs, OFFER_SECONDS, RESPOND_MINUTES, PICKUP_FEE, PER_MILE };
+})();
+
+/* ---------- Live database (Supabase) ----------
+ * When js/config.js names a Supabase project, the same LIVE API is served from the database:
+ * reads come from a local copy kept fresh by Realtime, and every action is a server function
+ * (see supabase/migrations) that checks who is calling. Prices and dispatch run on the server.
+ */
+(function () {
+  "use strict";
+  const C = window.DANYJ_CONFIG || {}, L = window.LIVE;
+  if (!C.supabaseUrl || !window.supabase) return; // stay in one-browser preview mode
+  const sb = window.supabase.createClient(C.supabaseUrl, C.supabaseKey, { auth: { persistSession: true, autoRefreshToken: true, storageKey: "danyj-auth" } });
+  let user = null, role = { store: null, driver: null, admin: false }, jobsCache = [], driversCache = [], channel = null;
+  let mine = null; // this driver's own online status and position, which this device is the source of
+  const emit = L._emit;
+  const t = (v) => (v ? Date.parse(v) : 0);
+
+  const toJob = (r) => L.cleanJob({
+    id: r.id, orderId: String(r.order_id), storeId: r.store_id, status: r.status, items: r.items, out: r.out_items, picked: r.picked,
+    created: t(r.created_at), acceptedAt: t(r.accepted_at), prepMins: r.prep_mins, readyAt: t(r.ready_at), pickedAt: t(r.picked_at), deliveredAt: t(r.delivered_at),
+    declineReason: r.decline_reason, driverId: r.driver_id, tried: r.tried, lastTry: t(r.last_try),
+    offer: r.offer_driver ? { driverId: r.offer_driver, expires: t(r.offer_expires) } : null,
+    customer: r.customer, phone: r.phone, address: r.address, slot: r.slot, subs: r.subs, noSwap: r.no_swap, notes: r.notes, safePlace: r.safe_place, tip: Number(r.tip) || 0,
+  });
+  const toDriver = (r) => ({ id: String(r.id), name: String(r.name || "Driver").slice(0, 40), vehicle: String(r.vehicle || "").slice(0, 20), approved: !!r.approved,
+    online: !!r.online, lat: r.lat == null ? null : Number(r.lat), lng: r.lng == null ? null : Number(r.lng), seen: t(r.seen) });
+
+  const fail = (msg) => { L.lastError = msg; emit("error"); };
+  const fetchAll = async () => {
+    if (!user) { jobsCache = []; driversCache = []; emit("jobs"); emit("drivers"); return; }
+    const [j, d] = await Promise.all([sb.from("jobs").select("*").order("created_at", { ascending: false }).limit(300), sb.from("drivers").select("*")]);
+    if (!j.error) jobsCache = j.data.map(toJob).filter((x) => x.id && x.storeId);
+    if (!d.error) driversCache = d.data.map(toDriver).map((x) => (mine && user && x.id === user.id ? { ...x, ...mine } : x)); // keep our latest position over the stored one
+    emit("jobs"); emit("drivers");
+  };
+  let timer = null;
+  const refetch = () => { clearTimeout(timer); timer = setTimeout(fetchAll, 200); };
+  const subscribe = () => {
+    if (channel) { sb.removeChannel(channel); channel = null; }
+    if (!user) return;
+    channel = sb.channel("danyj-live")
+      .on("postgres_changes", { event: "*", schema: "public", table: "jobs" }, refetch)
+      .on("postgres_changes", { event: "*", schema: "public", table: "drivers" }, refetch)
+      .subscribe();
+  };
+  setInterval(() => { if (user && document.visibilityState === "visible") fetchAll(); }, 20000); // safety net if Realtime drops
+
+  const loadRole = async () => {
+    role = { store: null, driver: null, admin: false };
+    if (!user) return;
+    const [s, d, a, st] = await Promise.all([
+      sb.from("store_staff").select("store_id").eq("user_id", user.id).maybeSingle(),
+      sb.from("drivers").select("*").eq("id", user.id).maybeSingle(),
+      sb.from("admins").select("user_id").eq("user_id", user.id).maybeSingle(),
+      sb.from("stores").select("*"),
+    ]);
+    role.store = s.data ? s.data.store_id : null;
+    role.admin = !!a.data;
+    if (st.data) st.data.forEach((r) => { L.storeById[r.id] = { id: r.id, name: r.name, area: r.area, lat: Number(r.lat), lng: Number(r.lng) }; });
+    role.driver = d.data ? toDriver(d.data) : null;
+    // A driver who signed up (and confirmed their email) is registered on first sign-in.
+    const meta = user.user_metadata || {};
+    if (!role.driver && meta.app === "driver") {
+      const r = await sb.rpc("register_driver", { p_name: meta.name || "", p_vehicle: meta.vehicle || "" });
+      if (!r.error) { const again = await sb.from("drivers").select("*").eq("id", user.id).maybeSingle(); role.driver = again.data ? toDriver(again.data) : null; }
+    }
+  };
+  const setUser = async (u) => { user = u; mine = null; await loadRole(); await fetchAll(); subscribe(); emit("auth"); };
+  const ready = sb.auth.getSession().then(({ data }) => setUser(data.session ? data.session.user : null));
+  sb.auth.onAuthStateChange((ev, session) => { const nu = session ? session.user : null; if ((nu && nu.id) !== (user && user.id)) setUser(nu); });
+
+  const rpc = async (fn, args, okMsg) => { const r = await sb.rpc(fn, args); if (r.error) { fail(r.error.message); } await fetchAll(); return r.error ? null : (r.data == null ? okMsg : r.data); };
+
+  // Driver location/online status: sent at most every 8 seconds unless going on/offline.
+  let lastSent = 0, sendTimer = null;
+  const sendDriver = () => { if (!mine) return; lastSent = Date.now();
+    sb.rpc("driver_update", { p_online: mine.online, p_lat: mine.lat, p_lng: mine.lng }).then((r) => { if (r.error) fail(r.error.message); }); };
+
+  const busy = (id) => jobsCache.some((j) => j.driverId === id && (j.status === "assigned" || j.status === "picked"));
+  Object.assign(L, {
+    remote: true, sb, ready,
+    jobs: () => jobsCache,
+    drivers: () => driversCache,
+    busyDriver: busy,
+    isOnline: (d) => d.online && d.approved !== false && Date.now() - d.seen < 90e3 && d.lat != null,
+    updateDriver(id, patch) {
+      const me = driversCache.find((x) => x.id === id); if (!me || !user || id !== user.id) return;
+      if (!mine) mine = { online: me.online, lat: me.lat, lng: me.lng };
+      const toggled = "online" in patch && patch.online !== mine.online;
+      ["online", "lat", "lng"].forEach((k) => { if (k in patch) mine[k] = patch[k]; });
+      Object.assign(me, mine, { seen: Date.now() }); emit("drivers");
+      clearTimeout(sendTimer);
+      if (toggled || Date.now() - lastSent > 8000) sendDriver(); else { sendTimer = setTimeout(sendDriver, 8000 - (Date.now() - lastSent)); }
+    },
+    tick: (() => { let last = 0; return () => { if (user && (role.store || role.driver) && Date.now() - last > 5000) { last = Date.now(); sb.rpc("dispatch_tick").then(() => {}); } }; })(),
+    act: {
+      accept: (id, prep, out) => rpc("store_accept", { p_job: id, p_prep: prep, p_out: out }),
+      decline: (id, reason) => rpc("store_decline", { p_job: id, p_reason: reason }),
+      togglePicked: (id, item) => rpc("store_toggle_pick", { p_job: id, p_item: item }),
+      ready: (id) => rpc("store_ready", { p_job: id }),
+      driverAccept(id) { rpc("driver_accept", { p_job: id }).then((ok) => { if (ok === false) fail("Sorry, that delivery has gone to another driver."); }); return true; },
+      driverDecline: (id) => rpc("driver_decline", { p_job: id }),
+      pickedUp: (id) => rpc("driver_picked", { p_job: id }),
+      delivered: (id) => rpc("driver_delivered", { p_job: id }),
+    },
+    // Customer checkout: the server prices the order and creates the store jobs. Returns the order number.
+    async createJobs(order) {
+      if (!user) throw new Error("Please sign in again to place your order.");
+      const d = new Date(order.slotDate), localDay = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; // the customer's calendar day, not UTC
+      const r = await sb.rpc("place_order", { p: { items: order.items, slot_date: localDay, slot_time: order.slotTime, tip: String(order.tip || 0),
+        customer_name: order.customer, phone: order.phone, address: order.addressLine, safe_place: order.safePlace, notes: order.notes, subs: order.subs, no_swap: order.noSwap } });
+      if (r.error) throw new Error(r.error.message);
+      await fetchAll();
+      return String(r.data);
+    },
+    orderJobs: (orderId) => jobsCache.filter((j) => j.orderId === String(orderId)),
+    orderStage(orderId) {
+      const js = jobsCache.filter((j) => j.orderId === String(orderId));
+      if (!js.length) return null;
+      const live = js.filter((j) => j.status !== "declined");
+      if (!live.length) return -1;
+      if (live.every((j) => j.status === "delivered")) return 3;
+      if (live.some((j) => j.status === "picked" || j.status === "delivered")) return 2;
+      if (live.some((j) => j.status !== "new")) return 1;
+      return 0;
+    },
+    auth: {
+      user: () => user,
+      role: () => role,
+      async signIn(email, password) { const r = await sb.auth.signInWithPassword({ email, password }); if (r.error) throw new Error(r.error.message); await setUser(r.data.user); return r.data.user; },
+      async signUp(email, password, meta) {
+        const r = await sb.auth.signUp({ email, password, options: { data: meta, emailRedirectTo: location.href.split("#")[0] } });
+        if (r.error) throw new Error(r.error.message);
+        if (r.data.session) await setUser(r.data.user);
+        return { needsConfirm: !r.data.session };
+      },
+      async signOut() { await sb.auth.signOut(); await setUser(null); },
+    },
+  });
 })();

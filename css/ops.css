@@ -157,3 +157,17 @@
   .stock-btn { min-width: 0; padding: 0 10px; }
 }
 @media (prefers-reduced-motion: reduce) { .ops-tabs button.alert, .go-btn.on .icon, .offer-ring { animation: none; } }
+
+/* Sign-in (live database) */
+.ops-form { width: min(380px, 100%); display: grid; gap: 12px; text-align: left; }
+.ops-form label { display: grid; gap: 6px; font-size: 14px; font-weight: 600; color: var(--ink-2); }
+.ops-form input, .ops-form select { height: 50px; border-radius: 12px; border: 1.5px solid var(--line); background: #fff; padding: 0 14px; font: inherit; font-size: 16px; color: var(--ink); }
+.ops-form input:focus, .ops-form select:focus { outline: 0; border-color: var(--green); }
+.ops-form .big-btn { width: 100%; }
+.ops-msg { min-height: 20px; margin: 0; font-size: 14px; color: #8a2a1e; }
+.ops-msg:empty { display: none; }
+.auth-switch { display: inline-flex; gap: 4px; padding: 4px; border-radius: 999px; background: var(--surface-2); }
+.auth-switch button { height: 40px; padding: 0 18px; border-radius: 999px; border: 0; background: none; font-weight: 600; color: var(--ink-2); }
+.auth-switch button.on { background: var(--surface); color: var(--green-ink); box-shadow: 0 2px 8px rgba(31, 42, 34, .1); }
+.ops-note { background: var(--surface); border-radius: 18px; padding: 18px 20px; max-width: 440px; color: var(--ink-2); line-height: 1.5; box-shadow: var(--shadow); }
+.ops-error { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); z-index: 50; background: #8a2a1e; color: #fff; padding: 12px 18px; border-radius: 12px; font-weight: 600; max-width: calc(100% - 32px); }

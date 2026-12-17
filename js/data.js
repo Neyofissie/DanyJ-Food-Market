@@ -337,6 +337,7 @@
   // Orders: ids and item keys end up in HTML attributes, so keep them to safe characters.
   const cleanOrders = (list) => (Array.isArray(list) ? list : []).filter((o) => o && typeof o === "object" && o.items && typeof o.items === "object").map((o) => ({
     ...o, id: String(o.id == null ? "" : o.id).replace(/[^A-Za-z0-9]/g, "").slice(0, 20) || "0",
+    serverId: o.serverId ? String(o.serverId).replace(/\D/g, "").slice(0, 20) : undefined, // order number in the live database
     items: Object.fromEntries(Object.entries(o.items).map(([id, q]) => [safeId(id), Math.max(0, parseInt(q, 10) || 0)]).filter(([id, q]) => id && q)),
     noSwap: Array.isArray(o.noSwap) ? o.noSwap.map(safeId) : [],
     subtotal: Number(o.subtotal) || 0, discount: Number(o.discount) || 0, fee: Number(o.fee) || 0, tip: Number(o.tip) || 0, total: Number(o.total) || 0,

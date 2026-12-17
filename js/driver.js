@@ -5,7 +5,7 @@
  */
 (function () {
   "use strict";
-  const D = window.DANYJ, L = window.LIVE, { device, $, esc, money, byId, icon, mmss, hhmm, isToday, unlockSound, chime, keepAwake, mapsTo } = window.OPS;
+  const D = window.DANYJ, L = window.LIVE, { authView, bindAuth, device, $, esc, money, byId, icon, mmss, hhmm, isToday, unlockSound, chime, keepAwake, mapsTo } = window.OPS;
   const root = $("#app");
 
   // Which driver uses this phone. PREVIEW: a real version signs drivers in with their own account.
@@ -103,12 +103,34 @@
     </main>`;
   };
 
+  // Live database: drivers sign up or in; DanyJ approves new drivers before they get offers.
+  let authMode = "signin", authMsg = "";
+  const liveGate = () => {
+    const u = L.auth.user();
+    if (!u) {
+      me = null;
+      root.innerHTML = authView({ title: "DanyJ Driver", iconName: "truck", intro: "Deliver for DanyJ: sign in, or create your driver account.", signup: true, mode: authMode, msg: authMsg });
+      root.querySelectorAll("[data-auth-mode]").forEach((b) => b.addEventListener("click", () => { authMode = b.dataset.authMode; authMsg = ""; render(); }));
+      bindAuth(root, { mode: authMode, meta: { app: "driver" }, onDone: (m) => { authMsg = m; if (m) authMode = "signin"; render(); } });
+      return true;
+    }
+    const row = L.drivers().find((x) => x.id === u.id) || L.auth.role().driver;
+    if (!row || !row.approved) {
+      root.innerHTML = `<main class="ops-start"><span class="ops-logo">${icon("truck", 30)}</span><h1>${row ? "Thanks, " + esc(row.name) : "Almost there"}</h1>
+        <p class="ops-note">${row ? "Your driver account is waiting for DanyJ to check your licence and insurance and approve you. This page will update by itself once you're approved." : "Your account is signed in but isn't a driver account. Create one with the New driver tab, or ask DanyJ for help."}</p>
+        <button class="link-btn" data-switch>Sign out</button></main>`;
+      return true;
+    }
+    if (me !== u.id) { me = u.id; if (self() && self().online) startLocation(); }
+    return false;
+  };
   const render = () => {
+    if (L.remote && liveGate()) return;
     if (!me) return pickDriver();
     const d = self(), offer = d.online ? myOffer() : null, job = myJob();
     root.innerHTML = `
       <header class="ops-top drv-top"><div class="ops-brand"><span class="ops-logo sm">${icon("truck", 18)}</span><div><b>${esc(d.name)}</b><small>${d.online ? "Online" : "Offline"}</small></div></div>
-        <button class="link-btn light" data-switch>Switch</button></header>
+        <button class="link-btn light" data-switch>${L.remote ? "Sign out" : "Switch"}</button></header>
       ${job ? jobView(job) : offer ? offerView(offer) : homeView()}`;
     if (offer && offer.id !== lastOffer) { lastOffer = offer.id; chime(); }
   };
@@ -122,13 +144,16 @@
     else if (!$(".offer") && !$(".job") && d && d.online && myOffer()) render();
   }, 3000);
   setInterval(() => document.querySelectorAll("[data-due]").forEach((el) => { el.textContent = mmss(+el.dataset.due - Date.now()); }), 1000);
-  L.on((k) => { if (k === "jobs" || (k === "drivers" && !me)) render(); });
+  L.on((k) => {
+    if (k === "jobs" || k === "auth" || (k === "drivers" && (!me || L.remote))) render();
+    if (k === "error") { const el = document.createElement("div"); el.className = "ops-error"; el.textContent = L.lastError; document.body.appendChild(el); setTimeout(() => el.remove(), 5000); }
+  });
 
   root.addEventListener("click", (e) => {
     const t = e.target.closest("button"); if (!t) return;
     const dd = t.dataset;
     if (dd.driver) { me = dd.driver; device.set("deviceDriver", me); render(); }
-    else if ("switch" in dd) { if (me) L.updateDriver(me, { online: false }); stopLocation(); me = null; device.set("deviceDriver", null); render(); }
+    else if ("switch" in dd) { if (me && self()) L.updateDriver(me, { online: false }); stopLocation(); me = null; device.set("deviceDriver", null); if (L.remote) L.auth.signOut(); else render(); }
     else if ("online" in dd) {
       const on = !self().online; unlockSound();
       L.updateDriver(me, { online: on, seen: Date.now() });
@@ -145,6 +170,6 @@
   });
 
   // Resume where we left off after a reload.
-  if (me && self().online) startLocation();
-  render();
+  if (L.remote) root.innerHTML = `<main class="ops-start"><span class="ops-logo">${icon("truck", 30)}</span><p>Connecting…</p></main>`;
+  L.ready.then(() => { if (!L.remote && me && self() && self().online) startLocation(); render(); });
 })();

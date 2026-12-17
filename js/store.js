@@ -5,7 +5,7 @@
  */
 (function () {
   "use strict";
-  const D = window.DANYJ, L = window.LIVE, { device, $, esc, money, byId, icon, mmss, hhmm, isToday, unlockSound, chime, keepAwake } = window.OPS;
+  const D = window.DANYJ, L = window.LIVE, { authView, bindAuth, device, $, esc, money, byId, icon, mmss, hhmm, isToday, unlockSound, chime, keepAwake } = window.OPS;
   const root = $("#app");
   const PREP = [10, 15, 20, 30, 45];
   const DECLINE = ["Too busy right now", "Items out of stock", "Closing soon", "Other reason"];
@@ -49,7 +49,7 @@
         <p>${esc(s.area)}</p>
         <button class="btn btn-primary big-btn" data-start>${icon("bell", 22)} Start taking orders</button>
         <p class="ops-hint">Keep this tablet plugged in with the sound up. New orders chime until someone opens them.</p>
-        <button class="link-btn" data-switch>Not this store?</button>
+        <button class="link-btn" data-switch>${L.remote ? "Sign out" : "Not this store?"}</button>
       </main>`;
   };
 
@@ -62,7 +62,7 @@
         <div class="ops-status"><span class="dot on"></span> Receiving orders <span class="sep">·</span> ${icon("truck", 16)} ${online} driver${online === 1 ? "" : "s"} online</div>
         <div class="ops-tools"><span class="ops-clock" data-clock>${hhmm(Date.now())}</span>
           <button class="icon-pill ${sound ? "" : "muted"}" data-sound aria-label="${sound ? "Mute alerts" : "Turn alerts on"}">${icon(sound ? "bell" : "off", 18)}</button>
-          <button class="icon-pill" data-switch aria-label="Change store">${icon("store", 18)}</button></div>
+          <button class="icon-pill" data-switch aria-label="${L.remote ? "Sign out" : "Change store"}">${icon("store", 18)}</button></div>
       </header>
       <nav class="ops-tabs" role="tablist">${TABS.map(([id, label, f]) => { const n = list.filter(f).length; return `<button role="tab" aria-selected="${tab === id}" class="${tab === id ? "active" : ""} ${id === "new" && n ? "alert" : ""}" data-tab="${id}">${label}${n ? ` <em>${n}</em>` : ""}</button>`; }).join("")}</nav>`;
   };
@@ -117,7 +117,23 @@
   const doneCard = (j) => `<article class="ocard done" data-job="${j.id}">${cardHead(j, j.status === "declined" ? `<span class="oc-badge warn">Declined</span>` : `<span class="oc-badge ok">Delivered ${hhmm(j.deliveredAt)}</span>`)}${j.status === "declined" ? `<p class="oc-subs">${esc(j.declineReason)}</p>` : ""}</article>`;
 
   /* ---------- Render ---------- */
+  // Live database: staff sign in, and their account says which store they work at.
+  let authMsg = "";
+  const liveGate = () => {
+    const u = L.auth.user();
+    if (!u) { root.innerHTML = authView({ title: "DanyJ Store", iconName: "store", intro: "Sign in with your store account.", msg: authMsg }); bindAuth(root, { mode: "signin", onDone: (m) => { authMsg = m; render(); } }); return true; }
+    const st = L.auth.role().store;
+    if (!st) {
+      root.innerHTML = `<main class="ops-start"><span class="ops-logo">${icon("store", 30)}</span><h1>Nearly there</h1>
+        <p class="ops-note">You're signed in as <b>${esc(u.email)}</b>, but this account isn't linked to a store yet. Ask DanyJ to link it to your store, then reopen this app.</p>
+        <button class="link-btn" data-signout>Sign out</button></main>`;
+      return true;
+    }
+    storeId = st;
+    return false;
+  };
   const render = () => {
+    if (L.remote && liveGate()) return;
     if (!storeId) return pickStore();
     if (!started) return startScreen();
     const list = myJobs();
@@ -154,7 +170,10 @@
     fresh.forEach((j) => { if (!seen.has(j.id)) { seen.add(j.id); if (tab !== "new") { tab = "new"; render(); } } });
   }, 4000);
 
-  L.on((k) => { if (k === "jobs" || k === "drivers") render(); });
+  L.on((k) => {
+    if (k === "jobs" || k === "drivers" || k === "auth") render();
+    if (k === "error") { const el = document.createElement("div"); el.className = "ops-error"; el.textContent = L.lastError; document.body.appendChild(el); setTimeout(() => el.remove(), 5000); }
+  });
 
   /* ---------- Actions ---------- */
   root.addEventListener("click", (e) => {
@@ -162,7 +181,7 @@
     const d = t.dataset, card = t.closest("[data-job]"), jid = card && card.dataset.job;
     if (d.store) { storeId = d.store; device.set("deviceStore", storeId); render(); }
     else if ("start" in d) { unlockSound(); keepAwake(); started = true; myJobs().forEach((j) => seen.add(j.id)); render(); if (myJobs().some((j) => j.status === "new") && sound) chime(); }
-    else if ("switch" in d) { storeId = null; started = false; device.set("deviceStore", null); render(); }
+    else if ("switch" in d || "signout" in d) { storeId = null; started = false; device.set("deviceStore", null); if (L.remote) L.auth.signOut(); else render(); }
     else if ("sound" in d) { sound = !sound; L.write("storeSound", sound); render(); }
     else if (d.tab) { tab = d.tab; render(); }
     else if (d.out) { const s = draft[jid].out; s.has(d.out) ? s.delete(d.out) : s.add(d.out); render(); }
@@ -175,5 +194,6 @@
     else if ("ready" in d) { L.act.ready(jid); tab = "ready"; render(); }
   });
 
-  render();
+  if (L.remote) root.innerHTML = `<main class="ops-start"><span class="ops-logo">${icon("store", 30)}</span><p>Connecting…</p></main>`;
+  L.ready.then(render);
 })();
