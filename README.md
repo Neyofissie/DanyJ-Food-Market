@@ -125,6 +125,21 @@ Two web apps, separate from the shop, for the partner stores and the drivers. Li
   5. Turn on *Screen pinning* (Android Settings → Security) so staff can't wander off the app.
 - Drivers use their own phones the same way.
 
+## Hosting (GitHub Pages)
+
+`.github/workflows/pages.yml` publishes the site to **https://neyofissie.github.io/DanyJ-Food-Market/** on every push to the main branch. It uploads only the site files.
+
+- Shop: `…/DanyJ-Food-Market/`
+- Store tablet app: `…/DanyJ-Food-Market/store.html`
+- Driver app: `…/DanyJ-Food-Market/driver.html`
+
+**One-time setup:**
+1. In the repo, go to Settings → Pages → *Build and deployment* → Source, and choose **GitHub Actions**.
+2. In Actions, re-run *Deploy site*.
+3. In Supabase → Authentication → URL Configuration, set the **Site URL** to the address above. Also add `https://neyofissie.github.io/DanyJ-Food-Market/**` under **Redirect URLs**, so confirmation emails come back to the site.
+
+GitHub Pages can't send the extra security headers in `_headers`. The Content-Security-Policy in each page still applies, and github.io already forces HTTPS. If you move to Netlify or Cloudflare Pages later, `_headers` is used as it is. A custom domain such as danyjfoodmarket.co.uk can be added in Settings → Pages.
+
 ## Live database (Supabase)
 
 The shop, store and driver apps share one live database: the Supabase project **danyj-food-market**, hosted in London on the free plan. The address and publishable key are in `js/config.js`. Both are meant to be public, because row-level security decides who can see what. Setting `supabaseUrl` to `""` switches everything back to the one-browser preview.
